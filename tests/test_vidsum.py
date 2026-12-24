@@ -1,0 +1,162 @@
+"""Runs vidsum with stand-ins for YouTube and the AIs, in a throwaway home folder."""
+import importlib.machinery
+import importlib.util
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+TOOL = ROOT / "tools/vidsum/vidsum"
+LINK = "https://www.youtube.com/watch?v=abc123DEF45"
+sys.dont_write_bytecode = True
+
+YTDLP = '''#!%s
+import json, os, sys
+a = sys.argv
+if "-J" in a:
+    print(json.dumps({"id": "abc123DEF45", "title": "درس: المياه/1", "extractor": "youtube", "language": "ar",
+        "duration": 4000, "webpage_url": "%s", "subtitles": {},
+        "automatic_captions": {"ar-orig": [], "ar": [], "en": []}}))
+else:
+    open(os.environ["HOME"] + "/downloads", "a").write("x")
+    open(a[a.index("-o") + 1].replace("%%(ext)s", "ar.vtt"), "w").write("""WEBVTT
+
+00:00:01.000 --> 00:00:04.000
+بسم<00:00:02.000><c> الله</c>
+
+00:00:04.000 --> 00:00:08.000
+بسم الله
+باب المياه
+
+01:02:03.000 --> 01:02:05.000
+الخاتمة
+""")
+''' % (sys.executable, LINK)
+
+AI = '''#!%s
+import os, sys
+open(os.environ["HOME"] + "/prompt", "w").write(sys.stdin.read())
+open(os.environ["HOME"] + "/args", "w").write(repr(sys.argv[1:]))
+print("## [00:01] المقدمة\\n\\n- [1:02:03] الخاتمة <b>\\n- [9:00:00] خطأ")
+''' % sys.executable
+
+
+def load():
+    loader = importlib.machinery.SourceFileLoader("vidsum", str(TOOL))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("vidsum", loader))
+    loader.exec_module(module)
+    return module
+
+
+class CommandTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.home = Path(self.tmp.name)
+        self.bin = self.home / "bin"
+        self.bin.mkdir()
+        for name, text in {"yt-dlp": YTDLP, "claude": AI, "codex": AI}.items():
+            (self.bin / name).write_text(text, encoding="utf-8")
+            (self.bin / name).chmod(0o755)
+
+    def run_tool(self, *args, ok=True):
+        env = {"HOME": str(self.home), "PATH": "%s:/usr/bin:/bin" % self.bin, "PYTHONUTF8": "1",
+               "PYTHONDONTWRITEBYTECODE": "1"}
+        p = subprocess.run([sys.executable, str(TOOL), *args], capture_output=True, text=True, env=env)
+        self.assertEqual(p.returncode == 0, ok, p.stderr)
+        return p.stdout + p.stderr
+
+    def files(self):
+        return sorted(f.name for f in self.home.glob("Video Summaries/*/*"))
+
+    def read(self, name):
+        return next(self.home.glob("Video Summaries/*/" + name)).read_text(encoding="utf-8")
+
+    def test_summary_links_real_times_and_marks_invented_ones(self):
+        self.run_tool(LINK, "-c1")
+        text = self.read("summary-short-claude.md")
+        self.assertIn("[1:02:03](https://youtu.be/abc123DEF45?t=3723)", text)
+        self.assertIn("[9:00:00 ⚠", text)
+
+    def test_transcript_is_reused_until_refreshed(self):
+        self.run_tool(LINK, "-c1")
+        self.run_tool(LINK, "-g3")
+        self.assertEqual((self.home / "downloads").read_text(), "x")
+        self.run_tool(LINK, "-t", "-r")
+        self.assertEqual((self.home / "downloads").read_text(), "xx")
+
+    def test_results_are_never_replaced(self):
+        self.run_tool(LINK, "-c1")
+        self.run_tool(LINK, "-c1")
+        self.assertEqual(self.files(), ["summary-short-claude-2.md", "summary-short-claude.md", "transcript.md"])
+        out = self.home / "mine.md"
+        out.write_text("keep")
+        self.run_tool(LINK, "-c1", "-o", str(out), ok=False)
+        self.assertEqual(out.read_text(), "keep")
+        self.run_tool(LINK, "-c1", "-f", "-o", str(out))
+        self.assertNotEqual(out.read_text(encoding="utf-8"), "keep")
+
+    def test_model_no_times_and_page(self):
+        self.run_tool(LINK, "-c", "-M", "opus", "-n3w")
+        self.assertIn("summary-detailed-claude-opus-no-times.html", self.files())
+        self.assertIn("'opus'", (self.home / "args").read_text())
+        self.assertNotIn("[00:01]", (self.home / "prompt").read_text(encoding="utf-8"))
+
+    def test_settings_and_prompt(self):
+        self.run_tool("--set", "engine=chatgpt")
+        self.run_tool("--set", "engine=nothing", ok=False)
+        self.run_tool(LINK, "-p", "اذكر الأحاديث")
+        self.assertIn("custom-chatgpt.md", self.files())
+        self.assertIn("اذكر الأحاديث", (self.home / "prompt").read_text(encoding="utf-8"))
+
+    def test_guide_and_version(self):
+        self.assertIn("# vidsum", self.run_tool("--readme"))
+        version = load().VERSION
+        self.assertIn(version, self.run_tool("--version"))
+        self.assertIn("## %s " % version, (TOOL.parent / "CHANGELOG.md").read_text(encoding="utf-8"))
+
+
+class PartsTest(unittest.TestCase):
+    v = load()
+
+    def test_rolling_captions_are_not_repeated(self):
+        cues = self.v.parse_subs("1\n00:01,000 --> 00:02,000\none\n\n2\n00:02,000 --> 00:03,000\none\ntwo\n")
+        self.assertEqual([t for _, t in cues], ["one", "two"])
+
+    def test_track_choice(self):
+        pick = lambda **k: self.v.pick_track(k, None)
+        self.assertEqual(pick(language="en", automatic_captions={"en-orig": 1, "en": 1, "ar": 1}),
+                         ("automatic", "en-orig"))
+        self.assertEqual(pick(subtitles={"ar": 1}, automatic_captions={"ar-orig": 1}), ("uploaded", "ar"))
+
+    def test_page_escapes_text(self):
+        self.assertNotIn("<script>", self.v.to_html("- <script>alert(1)</script>"))
+
+
+class InstallTest(unittest.TestCase):
+    def test_install_twice_then_remove(self):
+        with tempfile.TemporaryDirectory() as home:
+            old = Path(home) / "scripts/bin/vidsum"
+            old.parent.mkdir(parents=True)
+            old.write_text("something else")
+
+            def run(*a):
+                return subprocess.run(["bash", str(ROOT / "install.sh"), *a], check=True, capture_output=True,
+                                      text=True, env={"HOME": home, "PATH": os.environ["PATH"]}).stdout
+
+            self.assertIn("vidsum", run())
+            run("vidsum")
+            run("all")
+            self.assertEqual(old.read_bytes(), TOOL.read_bytes())
+            self.assertEqual(len(list(Path(home).glob("scripts/backup/*"))), 1)
+            self.assertEqual((Path(home) / ".zshrc").read_text().count("scripts/bin"), 1)
+            self.assertTrue((Path(home) / "scripts/docs/vidsum.md").exists())
+            run("--remove", "vidsum")
+            self.assertFalse(old.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
