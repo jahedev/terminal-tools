@@ -9,6 +9,7 @@ One repository for small command-line tools, used on a Mac with zsh. The owner b
     tools/NAME/README.md       the guide; its first plain line describes the tool in install.sh's list
     tools/NAME/CHANGELOG.md    what changed, newest first
     tools/NAME/requires        optional, one "command|how to install it" per line
+    tools/NAME/setup           optional, the switch install.sh runs so the tool can ask its setup questions
     tests/                     run with: python3 -m unittest discover tests
 
 ## Adding or changing a tool
@@ -42,6 +43,7 @@ The install line downloads from `main`, so nothing reaches the Mac until it is m
 - `claude --bare` ignores the subscription sign-in, so it isn't used.
 - Subtitles: uploaded ones first, then automatic ones in the spoken language (`xx-orig`). Never YouTube's machine translations unless asked with `-s`.
 - Automatic captions repeat lines as they roll; `parse_subs` removes that.
+- Setup (`--setup`) keeps one key-by-key mode for all its questions. Switching modes at each question lost keys typed quickly. A new setting gets a question there too.
 - YouTube refuses to play in pages opened from disk (error 153), so `-v` serves the page from 127.0.0.1 and stops 15 minutes after the tab closes.
 - Ollama gets long videos in parts, because local models can cut off long input without saying so.
 

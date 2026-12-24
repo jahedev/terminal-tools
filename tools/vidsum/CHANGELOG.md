@@ -1,5 +1,11 @@
 # vidsum changes
 
+## 1.1.0 - 2026-12-25
+
+- `vidsum --setup` asks for your defaults one question at a time: AI, model, length, timestamps, opening the page, language, web page copy and folder
+- The installer starts it the first time, and offers it again when you update
+- `--set length=` also accepts `medium` (normal) and `long` (detailed)
+
 ## 1.0.0 - 2026-12-25
 
 First version in this repository.

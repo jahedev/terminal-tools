@@ -20,7 +20,7 @@ curl -fsSL https://raw.githubusercontent.com/jahedev/terminal-tools/main/install
 curl -fsSL https://raw.githubusercontent.com/jahedev/terminal-tools/main/install.sh | bash -s -- all
 ```
 
-To update, run the same line again. To remove a tool, end the line with `--remove vidsum` instead of `vidsum`.
+Some tools ask a few setup questions the first time. To update, run the same line again. To remove a tool, end the line with `--remove vidsum` instead of `vidsum`.
 
 ## Where things go
 

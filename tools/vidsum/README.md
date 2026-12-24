@@ -7,6 +7,8 @@ Downloads a video's subtitles and has an AI summarize them, with timestamps you 
     curl -fsSL https://raw.githubusercontent.com/jahedev/terminal-tools/main/install.sh | bash -s -- vidsum
     brew install yt-dlp
 
+The first time, it asks how you want your summaries: which AI, how long, and so on. When you update, it offers the questions again; press Return to keep what you have.
+
 Then open a new Terminal window. `vidsum --check` shows which AIs are ready on your Mac.
 
 ## Everyday use
@@ -107,7 +109,11 @@ The video sits beside the summary. Click a time and the video plays from there, 
 
 ## Set your defaults
 
-Do this once and you rarely need a switch:
+    vidsum --setup
+
+It asks one question at a time: AI, model, length, timestamps, opening the page, language, web page copy and folder. Press a number, or use the arrows and Return. Return alone keeps the marked answer, `b` goes back, and `q` leaves without saving. A switch still beats your defaults for one run.
+
+You can also change one setting at a time:
 
     vidsum --set engine=chatgpt
     vidsum --set length=short
@@ -118,7 +124,7 @@ Do this once and you rarely need a switch:
 | Setting | Values |
 |---|---|
 | `engine` | claude, chatgpt, gemini, deepseek, ollama |
-| `length` | short, normal, detailed |
+| `length` | short, normal (or medium), detailed (or long) |
 | `view` | yes, no |
 | `times` | yes, no (`--times` turns them on for one run) |
 | `html` | yes, no |

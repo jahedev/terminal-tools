@@ -12,7 +12,7 @@ BRANCH="main"
 
 # Everything is in a function so that a half-finished download can't run
 main() {
-  local root="${HOME:?}/scripts" src="" name file listed
+  local root="${HOME:?}/scripts" src="" name file listed added=no
   local bin="$root/bin" docs="$root/docs" list="$root/.installed"
 
   if [ "${1:-}" = "--remove" ]; then
@@ -94,6 +94,21 @@ main() {
   local line='export PATH="$HOME/scripts/bin:$PATH"'
   if ! grep -qsxF -- "$line" "$HOME/.zshrc"; then
     printf '\n# My own scripts\n%s\n' "$line" >> "$HOME/.zshrc"
+    added=yes
+  fi
+
+  # Offer each tool's own setup. In "curl | bash" the input is this script, so ask the Terminal
+  # itself, and skip this where there is nobody to answer.
+  if [ -t 1 ] && (: < /dev/tty) 2>/dev/null; then
+    for name in "$@"; do
+      [ -f "$src/tools/$name/setup" ] || continue
+      echo
+      "$bin/$name" "$(head -n 1 "$src/tools/$name/setup")" < /dev/tty || true
+    done
+  fi
+
+  if [ "$added" = yes ]; then
+    echo
     echo "Added ~/scripts/bin to your PATH. Open a new Terminal window to use it."
   fi
 }

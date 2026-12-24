@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """vidsum - download a video's subtitles and summarize them with timestamps."""
 import argparse
+import contextlib
 import getpass
 import hashlib
 import html
@@ -9,6 +10,8 @@ import json
 import os
 import re
 import secrets
+import select
+import shlex
 import shutil
 import subprocess
 import sys
@@ -18,7 +21,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 HOME = Path.home()
 CONFIG = HOME / ".config/vidsum/config.json"
 CACHE = HOME / ".cache/vidsum"
@@ -741,10 +744,17 @@ def load_config():
         raise Failed("the settings file is damaged: %s" % CONFIG)
 
 
+def save_config(conf):
+    CONFIG.parent.mkdir(parents=True, exist_ok=True)
+    CONFIG.write_text(json.dumps(conf, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
 def change_setting(pair, conf):
     if pair:
         name, eq, value = pair.partition("=")
         name, value = name.strip().lower(), value.strip()
+        if name == "length":  # the names setup shows
+            value = {"medium": "normal", "long": "detailed"}.get(value.lower(), value)
         if not eq or name not in SETTINGS:
             raise Failed("use --set name=value, where name is one of: " + ", ".join(SETTINGS))
         allowed = {"engine": list(ENGINES), "length": LENGTHS, "view": ["yes", "no"],
@@ -756,13 +766,12 @@ def change_setting(pair, conf):
         conf.pop(name, None)
         if value:
             conf[name] = value.lower() if allowed else value
-        CONFIG.parent.mkdir(parents=True, exist_ok=True)
-        CONFIG.write_text(json.dumps(conf, indent=2, ensure_ascii=False), encoding="utf-8")
+        save_config(conf)
     for name in SETTINGS:
         if name in conf:
             print("%s = %s" % (name, conf[name]))
     if not conf:
-        print("No settings saved. Example: vidsum --set engine=chatgpt")
+        print("No settings saved. To choose them: vidsum --setup")
 
 
 def guide():
@@ -776,16 +785,252 @@ def guide():
 def check():
     print("  %-9s %s" % ("yt-dlp", "yes" if shutil.which("yt-dlp") else "no - run: brew install yt-dlp"))
     for e, bins in ENGINES.items():
-        ok = bool(deepseek_key()) if e == "deepseek" else any(shutil.which(b) for b in bins)
-        print("  %-9s %s" % (e, "yes" if ok else "no key yet - run: vidsum --key" if e == "deepseek"
+        print("  %-9s %s" % (e, "yes" if ready(e) else "no key yet - run: vidsum --key" if e == "deepseek"
                              else "no (`%s` not found)" % bins[0]))
+
+
+# ---------- guided setup ----------
+
+NAMES = {"claude": "Claude", "chatgpt": "ChatGPT", "gemini": "Gemini", "deepseek": "DeepSeek", "ollama": "Ollama"}
+MODELS = {"claude": ["opus", "sonnet", "haiku", "fable"], "deepseek": ["deepseek-flash", "deepseek-v4-pro"]}
+BACK, TYPE = object(), object()
+
+
+class Quit(Exception):
+    pass
+
+
+@contextlib.contextmanager
+def terminal_mode(single_keys):
+    """Read key by key without showing them, or line by line as usual. Keys typed early are kept."""
+    import termios
+    fd = sys.stdin.fileno()
+    before = termios.tcgetattr(fd)
+    mode = termios.tcgetattr(fd)
+    if single_keys:
+        mode[3] &= ~(termios.ECHO | termios.ICANON)
+        mode[6][termios.VMIN], mode[6][termios.VTIME] = 1, 0
+    else:
+        mode[3] |= termios.ECHO | termios.ICANON
+        mode[6][termios.VEOF], mode[6][termios.VEOL] = b"\x04", b"\xff"
+    termios.tcsetattr(fd, termios.TCSADRAIN, mode)
+    try:
+        yield
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, before)
+
+
+def read_key():
+    """One key press: a character, or up, down, left, right, enter, quit."""
+    fd = sys.stdin.fileno()
+    raw = os.read(fd, 1)
+    if raw == b"\x1b":
+        while len(raw) < 3 and select.select([fd], [], [], 0.05)[0]:
+            raw += os.read(fd, 1)
+        return {b"A": "up", b"B": "down", b"C": "right", b"D": "left"}.get(raw[2:], "")
+    # An Arabic keyboard types its own digits, which take two bytes
+    while raw and raw[0] >= 0xC0 and len(raw) < (2 if raw[0] < 0xE0 else 3 if raw[0] < 0xF0 else 4):
+        raw += os.read(fd, 1)
+    if raw in (b"", b"\x04", b"q", b"Q"):
+        return "quit"
+    return "enter" if raw in (b"\n", b"\r") else raw.decode("utf-8", "replace")
+
+
+def pick(place, title, about, options, current, note=""):
+    """Show one question. Options are (value, label, detail). Returns a value or BACK."""
+    at = next((i for i, o in enumerate(options) if o[0] == current), 0)
+    wide = max(len(o[1]) for o in options)
+    while True:
+        out = ["\033[H\033[J", "vidsum setup   %s" % place, "", "\033[1m%s\033[0m" % title]
+        out += [about] if about else []
+        out.append("")
+        for i, (_, label, detail) in enumerate(options):
+            line = "%s %s  %s" % (">" if i == at else " ", i + 1, label.ljust(wide) if detail else label)
+            out.append(("\033[1;36m%s\033[0m" % line if i == at else line) + ("   " + detail if detail else ""))
+        out += ["", note, ""] if note else [""]
+        out.append("Press a number, or use the arrows and Return.  b: back   q: quit without saving")
+        print("\n".join(out), flush=True)
+        key = read_key()
+        if key == "quit":
+            raise Quit
+        if key in ("b", "B", "left"):
+            return BACK
+        if key in ("up", "down"):
+            at = (at + (1 if key == "down" else -1)) % len(options)
+        elif key == "enter":
+            return options[at][0]
+        elif key.isdecimal() and 1 <= int(key) <= len(options):
+            return options[int(key) - 1][0]
+
+
+def type_in(label):
+    try:
+        with terminal_mode(single_keys=False):
+            return input("\n%s\n(leave empty to go back)\n> " % label).strip()
+    except EOFError:
+        raise Quit
+
+
+def typed_folder(text):
+    """A typed path, or one made by dragging a folder into Terminal."""
+    try:
+        parts = shlex.split(text)
+    except ValueError:
+        parts = []
+    path = Path(parts[0] if len(parts) == 1 else text).expanduser()
+    path = path if path.is_absolute() else HOME / path
+    if any(p.exists() and not p.is_dir() for p in (path, *path.parents)):
+        raise Failed("That is a file, not a folder.")
+    return str(path)
+
+
+def setup_question(name, new):
+    """Title, explanation, options, current value and a note for one question."""
+    engine, note = new.get("engine"), ""
+    if name == "engine":
+        about, options, first = "Which one should write your summaries?", [], None
+        for e, bins in ENGINES.items():
+            ok = ready(e)
+            first = first or (e if ok else None)
+            options.append((e, NAMES[e], ("key saved" if e == "deepseek" else "installed") if ok else
+                            "asks for your key" if e == "deepseek" else "needs the `%s` command" % bins[0]))
+        options.append(("", "Choose for me", "the first one that is ready" + (", now " + NAMES[first] if first else "")))
+        return "AI", about, options, engine or "", note
+    if name == "model":
+        known, usual = MODELS.get(engine, []), "whatever %s uses in Terminal" % NAMES[engine]
+        if engine == "ollama":
+            usual = "the first one Ollama lists"
+            try:
+                known = ollama_models()[:12]
+                note = "" if known else "Ollama has no models yet. Pull one with `ollama pull` before using it."
+            except Failed:
+                note = "Ollama isn't running, so its models can't be listed. Open it, then go back and forward."
+        elif engine == "deepseek":
+            usual = "deepseek-flash"
+            if new.get("deepseek-url", DEEPSEEK).rstrip("/") != DEEPSEEK:
+                known, usual = [], "won't work: your deepseek-url needs a model name"
+        options = [("", "Usual", usual)] + [(m, m, "") for m in known] + [(TYPE, "Type a name", "")]
+        return "%s model" % NAMES[engine], "", options, new.get(engine + "-model", ""), note
+    if name == "length":
+        return "Length", "It grows with the video. These are for 10 minutes and for 1.5 hours.", [
+            ("short", "Short", "about 120 or 280 words: an overview and the main points"),
+            ("normal", "Medium", "about 300 or 1,100 words: a section outline"),
+            ("detailed", "Long", "about 650 or 2,650 words: arguments, evidence, examples")], new.get("length", "normal"), note
+    if name == "times":
+        return "Timestamps", "Clickable times that jump to that moment in the video.", [
+            ("yes", "With", "- [12:40] The first point"),
+            ("no", "Without", "ideas grouped by subject, reads as one piece")], new.get("times", "yes"), note
+    if name == "view":
+        return "When a summary is ready", "", [
+            ("yes", "Open it", "in your browser, with the video beside it"),
+            ("no", "Just save it", "and show where it is")], new.get("view", "no"), note
+    if name == "language":
+        return "Summary language", "", [
+            ("", "Same as the video", ""), ("Arabic", "Arabic", ""), ("English", "English", ""),
+            (TYPE, "Another language", "")], new.get("language", ""), note
+    if name == "html":
+        return "Web page copy", "Every summary is saved as a .md file. Save a web page beside it too?", [
+            ("no", "No", ""), ("yes", "Yes", "")], new.get("html", "no"), note
+    return "Folder", "Where should summaries be saved?", [
+        ("", "~/Video Summaries", ""), (TYPE, "Another folder", "")], new.get("folder", ""), note
+
+
+def setup_review(place, new):
+    lines = []
+    for name in ["engine", "model", "length", "times", "view", "language", "html", "folder"]:
+        if name == "model" and not new.get("engine"):
+            continue
+        title, _, options, value, _ = setup_question(name, new)
+        lines.append("  %-25s %s" % (title, next((o[1] for o in options if o[0] == value), value)))
+    choice = pick(place, "Save these?", "\n" + "\n".join(lines),
+                  [("save", "Save", ""), ("again", "Start over", ""), ("quit", "Quit without saving", "")], "save")
+    if choice == "quit":
+        raise Quit
+    return choice, "\n".join(lines)
+
+
+def ask_setup(new):
+    """Go through the questions, changing `new`. Returns the review text."""
+    at, note = 0, ""
+    while True:
+        names = ["engine"] + (["model"] if new.get("engine") else []) + ["length", "times", "view", "language", "html", "folder"]
+        place = "%d of %d" % (min(at + 1, len(names)), len(names))
+        if at == len(names):
+            choice, text = setup_review("review", new)
+            if choice == "save":
+                return text
+            at = 0 if choice == "again" else at - 1
+            continue
+        name = names[at]
+        title, about, options, current, extra = setup_question(name, new)
+        key = new["engine"] + "-model" if name == "model" else name
+        if current not in [o[0] for o in options]:
+            options.insert(-1, (current, current, "your setting now"))
+        value = pick(place, title, about, options, current, note or extra)
+        note = ""
+        if value is BACK:
+            at = max(0, at - 1)
+            continue
+        try:
+            if value is TYPE:
+                value = type_in({"folder": "Type the folder, or drag it here from Finder, then press Return.",
+                                 "language": "Type the language, such as French, then press Return."}.get(
+                                     name, "Type the model's name, then press Return."))
+                if not value:
+                    continue
+                if name == "folder":
+                    value = typed_folder(value)
+            if name == "engine" and value and not ready(value):
+                if value != "deepseek":
+                    raise Failed("%s needs the `%s` command. The guide says how: vidsum --readme" % (
+                        NAMES[value], ENGINES[value][0]))
+                print()
+                with terminal_mode(single_keys=False):
+                    save_key()
+        except Failed as e:
+            note = str(e)[:1].upper() + str(e)[1:]
+            continue
+        new.pop(key, None)
+        if value:
+            new[key] = value
+        at += 1
+
+
+def setup(conf, ask_first=False):
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        raise Failed("setup needs a Terminal window. Settings can also be saved with: vidsum --set NAME=VALUE")
+    later = "To choose your settings any time: vidsum --setup"
+    if ask_first:
+        try:
+            if not input("vidsum is already set up. Go through its settings again? [y/N] ").strip().lower().startswith("y"):
+                return print("Kept your settings. " + later)
+        except EOFError:
+            return print()
+    new = dict(conf)
+    if not CONFIG.exists():  # what to suggest the first time
+        new = {"engine": next((e for e in ENGINES if ready(e)), ""), "view": "yes"}
+    # The questions get their own screen, so what was in the window before comes back afterwards
+    print("\033[?1049h", end="", flush=True)
+    try:
+        with terminal_mode(single_keys=True):
+            text = ask_setup(new)
+    except (Quit, KeyboardInterrupt):
+        text = None
+    finally:
+        print("\033[?1049l", end="", flush=True)
+    if text is None:
+        return print("Nothing was changed. " + later)
+    save_config(new)
+    print("vidsum is set up:\n\n%s\n\nCopy a video link, then type: vidsum\n%s" % (text, later))
 
 
 # ---------- command ----------
 
+def ready(e):
+    return bool(deepseek_key()) if e == "deepseek" else any(shutil.which(b) for b in ENGINES[e])
+
+
 def choose_engine(name):
-    def ready(e):
-        return bool(deepseek_key()) if e == "deepseek" else any(shutil.which(b) for b in ENGINES[e])
     if name:
         if not ready(name):
             raise Failed("no DeepSeek key saved. Run: vidsum --key" if name == "deepseek" else
@@ -797,8 +1042,12 @@ def choose_engine(name):
     return found
 
 
+def ollama_models():
+    return [m["name"] for m in ollama_api("/api/tags").get("models", []) if "embed" not in m["name"]]
+
+
 def choose_ollama_model():
-    names = [m["name"] for m in ollama_api("/api/tags").get("models", []) if "embed" not in m["name"]]
+    names = ollama_models()
     if not names:
         raise Failed("Ollama has no models yet. Pull one first with `ollama pull`.")
     if len(names) > 1:
@@ -922,6 +1171,8 @@ def parser():
     x.add_argument("-b", "--browser", metavar="NAME", help="use this browser's YouTube sign-in, such as chrome")
     x.add_argument("--last", action="store_true", help="open the last result again")
     x.add_argument("--serve", help=argparse.SUPPRESS)
+    x.add_argument("--setup", action="store_true", help="choose your defaults, one question at a time")
+    x.add_argument("--after-install", action="store_true", help=argparse.SUPPRESS)
     x.add_argument("--set", nargs="?", const="", metavar="NAME=VALUE", help="save a default, or show them all")
     x.add_argument("--key", action="store_true", help="save your DeepSeek key in the Keychain")
     x.add_argument("--readme", action="store_true", help="show the full guide")
@@ -941,6 +1192,8 @@ def main():
     if a.key:
         return save_key()
     conf = load_config()
+    if a.setup or a.after_install:
+        return setup(conf, ask_first=a.after_install and CONFIG.exists())
     if a.set is not None:
         return change_setting(a.set, conf)
     if a.last:
