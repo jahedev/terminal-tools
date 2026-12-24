@@ -7,7 +7,7 @@
 # Must run on the bash 3.2 that comes with macOS.
 set -euo pipefail
 
-REPO="yamahuser/terminal-tools"
+REPO="jahedev/terminal-tools"
 BRANCH="main"
 
 # Everything is in a function so that a half-finished download can't run

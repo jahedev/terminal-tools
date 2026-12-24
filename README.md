@@ -11,13 +11,13 @@ Small commands for the Mac Terminal. Copy a line, paste it into Terminal, and op
 **vidsum**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/yamahuser/terminal-tools/main/install.sh | bash -s -- vidsum
+curl -fsSL https://raw.githubusercontent.com/jahedev/terminal-tools/main/install.sh | bash -s -- vidsum
 ```
 
 **Every tool**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/yamahuser/terminal-tools/main/install.sh | bash -s -- all
+curl -fsSL https://raw.githubusercontent.com/jahedev/terminal-tools/main/install.sh | bash -s -- all
 ```
 
 To update, run the same line again. To remove a tool, end the line with `--remove vidsum` instead of `vidsum`.

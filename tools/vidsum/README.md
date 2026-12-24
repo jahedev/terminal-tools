@@ -4,7 +4,7 @@ Downloads a video's subtitles and has an AI summarize them, with timestamps you 
 
 ## Install or update
 
-    curl -fsSL https://raw.githubusercontent.com/yamahuser/terminal-tools/main/install.sh | bash -s -- vidsum
+    curl -fsSL https://raw.githubusercontent.com/jahedev/terminal-tools/main/install.sh | bash -s -- vidsum
     brew install yt-dlp
 
 Then open a new Terminal window. `vidsum --check` shows which AIs are ready on your Mac.
