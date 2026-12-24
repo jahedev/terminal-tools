@@ -1,5 +1,10 @@
 # vidsum changes
 
+## 1.2.0 - 2026-12-25
+
+- `-k` keeps the video's own language for one run, when your default language is another one
+- The guide explains how to get every summary in one language
+
 ## 1.1.0 - 2026-12-25
 
 - `vidsum --setup` asks for your defaults one question at a time: AI, model, length, timestamps, opening the page, language, web page copy and folder

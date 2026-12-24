@@ -55,7 +55,8 @@ The quotes matter: without them, Terminal trips over the `?` in the link.
 | `-o path` | save the result to this file or folder |
 | `-f` | let `-o` replace a file that exists |
 | `-t` | transcript only, no AI |
-| `-i English` | language of the summary (otherwise the video's own) |
+| `-i English` | language of the summary or answer, for this run |
+| `-k` | keep the video's own language for this run, whatever your default is |
 | `-s ar` | choose the subtitle language |
 | `-M name` | choose a specific model, see below |
 | `-r` | download the transcript again instead of using the saved one |
@@ -72,9 +73,23 @@ Single-letter switches join together: `-d3v` means DeepSeek, detailed, and open 
     vidsum -p @questions.txt -o ~/Desktop/answers.md
     vidsum -n3v                         detailed, no timestamps, open it
     vidsum -c -M opus                   Claude, with the Opus model
+    vidsum -i English                   an Urdu or Arabic video, summarized in English
     vidsum -t                           just the transcript
     vidsum --last                       open the last result again
     vidsum "PLAYLIST_LINK"              every video in a playlist
+
+## Choose the language
+
+Summaries, and answers to your own prompts, are in the video's language unless you say otherwise. To always get English, whatever the video is in:
+
+    vidsum --set language=English
+
+Then, for one run:
+
+    vidsum -k                           the video's own language
+    vidsum -i Arabic                    another language
+
+`vidsum --set language=` goes back to the video's own language for good. The transcript always stays in the video's language.
 
 ## Choose a model
 
@@ -128,7 +143,7 @@ You can also change one setting at a time:
 | `view` | yes, no |
 | `times` | yes, no (`--times` turns them on for one run) |
 | `html` | yes, no |
-| `language` | such as English or Arabic |
+| `language` | such as English or Arabic (`-k` ignores it for one run) |
 | `folder` | where everything is saved |
 | `claude-model`, `chatgpt-model`, `gemini-model`, `deepseek-model`, `ollama-model` | a model name |
 | `deepseek-url` | another host for DeepSeek, see below |

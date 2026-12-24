@@ -157,6 +157,20 @@ class CommandTest(Fixture):
         self.assertIn("custom-chatgpt.md", self.files())
         self.assertIn("اذكر الأحاديث", (self.home / "prompt").read_text(encoding="utf-8"))
 
+    def test_language_default_and_ways_around_it(self):
+        def asked(*args):
+            self.run_tool(LINK, *args)
+            return (self.home / "prompt").read_text(encoding="utf-8")
+        own = "Write in the same language as the transcript."
+        self.assertIn(own, asked("-c1"))
+        self.run_tool("--set", "language=English")
+        self.assertIn("Write in English.", asked("-c1"))
+        self.assertIn("Write in English.", asked("-c", "-p", "اذكر الأحاديث"))
+        self.assertIn("Write in French.", asked("-c1", "-i", "French"))
+        self.assertIn(own, asked("-ck1"))
+        self.assertIn("Write in English.", asked("-c1"))
+        self.run_tool(LINK, "-c1", "-k", "-i", "French", ok=False)
+
     def test_guide_and_version(self):
         self.assertIn("# vidsum", self.run_tool("--readme"))
         version = load().VERSION

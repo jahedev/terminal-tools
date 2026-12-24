@@ -21,7 +21,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 HOME = Path.home()
 CONFIG = HOME / ".config/vidsum/config.json"
 CACHE = HOME / ".cache/vidsum"
@@ -925,7 +925,7 @@ def setup_question(name, new):
             ("yes", "Open it", "in your browser, with the video beside it"),
             ("no", "Just save it", "and show where it is")], new.get("view", "no"), note
     if name == "language":
-        return "Summary language", "", [
+        return "Summary language", "For summaries and answers to your own prompts. -k keeps the video's language for one run.", [
             ("", "Same as the video", ""), ("Arabic", "Arabic", ""), ("English", "English", ""),
             (TYPE, "Another language", "")], new.get("language", ""), note
     if name == "html":
@@ -1163,7 +1163,10 @@ def parser():
     o.add_argument("--times", dest="times", action="store_const", const=True,
                    help="timestamps, if your default is without")
     o.add_argument("-w", "--html", action="store_true", help="also save a web page copy beside the .md file")
-    o.add_argument("-i", "--in", dest="language", metavar="LANGUAGE", help="language of the summary")
+    s = o.add_mutually_exclusive_group()
+    s.add_argument("-i", "--in", dest="language", metavar="LANGUAGE", help="language of the summary or answer")
+    s.add_argument("-k", "--keep-language", action="store_true",
+                   help="keep the video's own language, whatever your default is")
     x = p.add_argument_group("more")
     x.add_argument("-s", "--lang", metavar="CODE", help="subtitle language, such as ar or en")
     x.add_argument("-M", "--model", metavar="NAME", help="a specific model for the AI you chose")
@@ -1219,7 +1222,7 @@ def main():
     if a.times is None:
         a.times = conf.get("times") != "no"
     a.html = a.html or conf.get("html") == "yes"
-    a.language = a.language or conf.get("language")
+    a.language = None if a.keep_language else a.language or conf.get("language")
     if a.url and not re.match(r"https?://", a.url):
         raise Failed("that is not a link: %s" % a.url)
     url = a.url or clipboard_link()
